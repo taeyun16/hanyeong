@@ -55,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/taeyun16/hanyeong/main/install.sh |
 ```
 
 [GitHub Releases](https://github.com/taeyun16/hanyeong/releases) 에서 Apple Silicon·Intel 겸용 실행 파일을
-받아 체크섬을 확인하고, `~/.local/bin` 에 둔 뒤 `hanyeong install` 까지 실행합니다. 관리자 권한은 쓰지
+받아 체크섬을 확인하고, `~/.local/bin` 에 둔 뒤 `hanyeong install` 까지 실행합니다. 관리자 암호는 묻지
 않습니다. 브라우저로 직접 받은 파일은 macOS 가 실행을 막으니 이 스크립트를 쓰세요.
 
 **Cargo** (Rust 1.88 이상)
@@ -68,14 +68,15 @@ cargo install --locked --git https://github.com/taeyun16/hanyeong hanyeong
 hanyeong install
 ```
 
-`hanyeong install` 은 `~/Applications/hanyeong.app` 을 만들고, 로그인할 때 저절로 켜지도록 등록한 뒤 바로
-켭니다. 다른 키를 쓰려면 `hanyeong install --key right-option` 처럼 고릅니다. **새 버전을 받은 뒤에도
+`hanyeong install` 은 다른 앱들처럼 `/Applications/hanyeong.app` 을 만들고, 로그인할 때 저절로 켜지도록
+등록한 뒤 바로 켭니다. 관리자가 아닌 계정이라 `/Applications` 에 쓸 수 없으면 홈 폴더의
+`~/Applications` 에 둡니다. 0.1.3 까지는 `~/Applications` 에 설치했는데, 다시 설치하면 옮겨 갑니다. 다른 키를 쓰려면 `hanyeong install --key right-option` 처럼 고릅니다. **새 버전을 받은 뒤에도
 `hanyeong install` 을 다시 실행해야** 앱에 반영됩니다.
 
 **접근성 권한 주기**
 
 처음 켜면 `시스템 설정 › 개인정보 보호 및 보안 › 손쉬운 사용` 화면이 열립니다. 목록에서 **hanyeong**
-을 켜 주세요. 목록에 없으면 `+` 를 눌러 `~/Applications/hanyeong.app` 을 더합니다. 켜고 나면 10초 안에
+을 켜 주세요. 목록에 없으면 `+` 를 눌러 `응용 프로그램` 폴더의 `hanyeong.app` 을 더합니다. 켜고 나면 10초 안에
 메뉴바에 `한` 이 나타납니다.
 
 <p align="center"><img src="docs/images/accessibility.png" width="472" alt="손쉬운 사용 목록에서 hanyeong 이 켜져 있는 모습"></p>

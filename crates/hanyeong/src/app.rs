@@ -254,7 +254,7 @@ fn check_trust() -> bool {
         trust::set_prompted(true);
         err!(
             "hanyeong: 접근성 권한이 없습니다. 방금 연 손쉬운 사용 화면에서 hanyeong(터미널에서 띄웠다면 \
-             그 터미널)을 켜 주세요. 목록에 없으면 + 로 ~/Applications/hanyeong.app 을 더합니다"
+             그 터미널)을 켜 주세요. 목록에 없으면 + 로 응용 프로그램 폴더의 hanyeong.app 을 더합니다"
         );
     }
     std::thread::sleep(TRUST_RETRY);
