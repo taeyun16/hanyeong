@@ -26,14 +26,14 @@ fn quiet(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn home() -> Option<String> {
+pub(crate) fn home() -> Option<String> {
     std::env::var("HOME")
         .ok()
         .filter(|home| home.starts_with('/'))
 }
 
 /// `launchctl` 의 사용자 도메인(`gui/<uid>`).
-fn domain() -> Option<String> {
+pub(crate) fn domain() -> Option<String> {
     let output = Command::new("id").arg("-u").output().ok()?;
     let uid = String::from_utf8(output.stdout).ok()?;
     let uid = uid.trim();
