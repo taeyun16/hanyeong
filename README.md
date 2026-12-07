@@ -111,7 +111,7 @@ hanyeong install
 | 메뉴 | 하는 일 |
 |---|---|
 | 일시정지 | 잠시 끕니다. 그동안에는 macOS 원래대로 키를 뗄 때 바뀝니다 |
-| hanyeong 종료 | 끄고 바꿔 둔 설정을 되돌립니다. 저절로 다시 켜지지 않습니다 |
+| hanyeong 종료 | 끄고 바꿔 둔 설정을 되돌립니다. 저절로 다시 켜지지 않습니다. 다시 켜려면 Finder·Spotlight·Launchpad 에서 hanyeong 을 엽니다 |
 
 ### 잘 켜져 있는지 확인하기
 
@@ -160,6 +160,7 @@ hanyeong uninstall
 | 목록에서 켰는데도 안 된다 | 목록의 항목이 예전 서명의 것입니다. `tccutil reset Accessibility dev.hanyeong` 으로 지우고 `+` 로 다시 더해 주세요 |
 | `gksdud 이(가) 돌고 있습니다` 가 나온다 | gksdud 를 종료해 주세요 |
 | 강제로 꺼진 뒤 오른쪽 ⌘ 이 이상하다 | hanyeong 을 다시 켜거나 `hanyeong restore` 를 돌려 주세요. 키 설정은 켤 때와 같은 `--key`·`--target` 을 줘야 지워집니다 |
+| 메뉴에서 종료한 뒤 다시 켜고 싶다 | Finder 의 `~/Applications` 나 Spotlight·Launchpad 에서 hanyeong 을 엽니다. 로그인 항목을 켜고 바로 끝나므로 창은 뜨지 않고 메뉴바에 `한` 이 나타납니다. 켜지 않은 까닭은 `~/Library/Logs/hanyeong.log` 에 남습니다 |
 | 지금 상태가 궁금하다 | `hanyeong status` |
 
 ## 어떻게 동작하나요?

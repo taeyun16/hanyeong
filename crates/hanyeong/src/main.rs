@@ -8,6 +8,9 @@
 //!   hanyeong probe   [--mode switch|passthrough|react] [--count 20] [--hold-ms 30] [--gap-ms 200]
 //!                                                           돌고 있는 한영 도구의 지연을 잰다
 //!
+//! Finder·Spotlight·Launchpad 로 `hanyeong.app` 을 열면, 돌고 있지 않을 때 `install` 이 등록한 로그인
+//! 항목을 켠다. 터미널에서 낱말 없이 띄우면 사용법을 보인다.
+//!
 //! 메뉴바에 아이콘 하나(일시정지·종료)만 둔다. 설정 창도 툴팁도 없다.
 //! 종료 코드: 0 정상, 1 실행 실패, 2 사용법 오류.
 #![cfg(target_os = "macos")]
@@ -33,6 +36,7 @@ macro_rules! err {
 
 mod app;
 mod install;
+mod opened;
 mod report;
 mod rivals;
 
@@ -47,6 +51,13 @@ const EXIT_USAGE: u8 = 2;
 
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
+    let bundle = std::env::var(hanyeong_core::opened::BUNDLE_ENV).ok();
+    if hanyeong_core::opened::by_launch_services(
+        words.iter().map(String::as_str),
+        bundle.as_deref(),
+    ) {
+        return exit(opened::open());
+    }
     let command = match args::parse(words.iter().map(String::as_str)) {
         Ok(command) => command,
         Err(error) => {
@@ -70,6 +81,10 @@ fn main() -> ExitCode {
             true
         }
     };
+    exit(done)
+}
+
+fn exit(done: bool) -> ExitCode {
     if done {
         ExitCode::SUCCESS
     } else {

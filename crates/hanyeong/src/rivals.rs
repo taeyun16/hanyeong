@@ -26,3 +26,8 @@ pub fn rival() -> Option<&'static str> {
         .chain(["hanyeong"])
         .find(|name| running(name) > 0)
 }
+
+/// 함께 돌면 안 되는 다른 도구 가운데 돌고 있는 것. hanyeong 자신은 세지 않는다.
+pub fn other_tool() -> Option<&'static str> {
+    RIVALS.into_iter().find(|name| running(name) > 0)
+}
