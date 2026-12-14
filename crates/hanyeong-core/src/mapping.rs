@@ -1,6 +1,6 @@
 //! 키보드 하나의 `UserKeyMapping` 목록을 어떻게 고칠지 정한다.
 //!
-//! 목록에는 다른 도구나 사용자가 넣은 매핑도 들어 있다. 우리는 한영 키 하나의 매핑만 더하고,
+//! 목록에는 다른 도구나 사용자가 넣은 매핑도 들어 있다. 한영 키와 보조 키를 한꺼번에 쓰고,
 //! 걷어낼 때는 우리가 쓴 그 매핑만 걷어낸다.
 
 /// 한 키보드에서 다루는 매핑의 상한. 넘으면 손대지 않는다.
@@ -13,64 +13,109 @@ pub struct Pair {
     pub dst: u64,
 }
 
+/// 한 서비스에서 실제로 바꾼 키와 이전 값. 이미 같았던 남의 매핑은 기록하지 않는다.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Edit {
+    pub id: u64,
+    pub pair: Pair,
+    pub previous: Option<u64>,
+}
+
 #[derive(PartialEq, Eq, Debug)]
 pub enum Change {
-    /// 이미 원하는 상태다. 쓰지 않는다.
     Keep,
-    /// 이 목록으로 바꿔 쓴다. `displaced` 는 같은 키에 걸려 있던 남의 매핑의 대상이다.
-    Write {
-        list: Vec<Pair>,
-        displaced: Option<u64>,
-    },
-    /// 목록이 상한을 넘어 손대지 않는다.
+    Write { list: Vec<Pair>, edits: Vec<Edit> },
     TooMany,
 }
 
-/// `want` 를 목록에 넣는다. 같은 키의 다른 매핑은 밀어내고 그 대상을 돌려준다.
+/// 지시한 키들을 한 번의 쓰기로 반영한다. 중복된 원본을 복원할 수 없거나 결과가 상한을 넘으면
+/// 일부만 적용하지 않고 목록 전체를 그대로 둔다.
 #[must_use]
-pub fn apply(current: &[Pair], want: Pair) -> Change {
-    if current.len() > MAX_MAPPINGS {
+pub fn apply(current: &[Pair], id: u64, wanted: &[Pair]) -> Change {
+    if current.len() > MAX_MAPPINGS || wanted.len() > MAX_MAPPINGS {
         return Change::TooMany;
     }
-    if current.contains(&want) {
-        return Change::Keep;
-    }
-    let mut list = Vec::with_capacity(current.len().saturating_add(1));
-    let mut displaced = None;
-    for pair in current {
-        if pair.src == want.src {
-            displaced = Some(pair.dst);
-        } else {
-            list.push(*pair);
+    let mut list = current.to_vec();
+    let mut edits = Vec::with_capacity(wanted.len());
+    for &pair in wanted {
+        if current.contains(&pair) {
+            continue;
         }
+        let full = list.len() == MAX_MAPPINGS;
+        let mut same = list.iter_mut().filter(|old| old.src == pair.src);
+        let previous = match same.next() {
+            Some(old) => {
+                if same.next().is_some() {
+                    return Change::TooMany;
+                }
+                Some(core::mem::replace(old, pair).dst)
+            }
+            None if full => return Change::TooMany,
+            None => {
+                list.push(pair);
+                None
+            }
+        };
+        edits.push(Edit { id, pair, previous });
     }
-    list.push(want);
-    Change::Write { list, displaced }
+    if edits.is_empty() {
+        Change::Keep
+    } else {
+        Change::Write { list, edits }
+    }
 }
 
-/// 우리가 넣은 `ours` 를 걷어내고, 밀어냈던 매핑이 있으면 되돌린다.
-///
-/// 목록에 `ours` 가 그대로 없으면 그 뒤에 누군가 바꾼 것이므로 손대지 않는다.
+/// 같은 서비스에서 다시 확인할 때는 이미 보관한 원본을 유지한다.
+/// 실행 도중 다른 도구가 바꾼 값이나, 불완전한 모델 정보로 달라진 설정은 덮어쓰지 않는다.
 #[must_use]
-pub fn remove(current: &[Pair], ours: Pair, displaced: Option<u64>) -> Change {
+pub fn recheck(current: &[Pair], id: u64, wanted: &[Pair], saved: &[Edit]) -> Change {
+    if saved.iter().filter(|e| e.id == id).any(|edit| {
+        !wanted.contains(&edit.pair)
+            || current
+                .iter()
+                .any(|p| p.src == edit.pair.src && *p != edit.pair)
+    }) {
+        return Change::Keep;
+    }
+    if wanted.iter().all(|p| current.contains(p)) {
+        return Change::Keep;
+    }
+    let mut change = apply(current, id, wanted);
+    if let Change::Write { edits, .. } = &mut change {
+        edits.retain(|edit| {
+            !saved
+                .iter()
+                .any(|old| old.id == id && old.pair == edit.pair)
+        });
+    }
+    change
+}
+
+/// 그 뒤에 다른 도구가 고친 키는 내버려 두고, 여전히 우리가 쓴 값인 키만 복원한다.
+#[must_use]
+pub fn remove(current: &[Pair], id: u64, edits: &[Edit]) -> Change {
     if current.len() > MAX_MAPPINGS {
         return Change::TooMany;
     }
-    if !current.contains(&ours) {
-        return Change::Keep;
-    }
-    let mut list = Vec::with_capacity(current.len());
-    for pair in current {
-        if *pair != ours {
-            list.push(*pair);
+    let mut list = current.to_vec();
+    list.retain_mut(|pair| {
+        let Some(edit) = edits.iter().find(|e| e.id == id && e.pair == *pair) else {
+            return true;
+        };
+        if let Some(previous) = edit.previous {
+            pair.dst = previous;
+            true
+        } else {
+            false
         }
-    }
-    if let Some(dst) = displaced {
-        list.push(Pair { src: ours.src, dst });
-    }
-    Change::Write {
-        list,
-        displaced: None,
+    });
+    if list == current {
+        Change::Keep
+    } else {
+        Change::Write {
+            list,
+            edits: Vec::new(),
+        }
     }
 }
 
@@ -87,6 +132,11 @@ mod tests {
         src: RIGHT_COMMAND,
         dst: F19,
     };
+    const OURS: Edit = Edit {
+        id: 1,
+        pair: WANT,
+        previous: None,
+    };
     const OTHERS: Pair = Pair {
         src: CAPS,
         dst: ESCAPE,
@@ -95,24 +145,24 @@ mod tests {
     #[test]
     fn applying_keeps_other_mappings_and_adds_ours() {
         assert_eq!(
-            apply(&[OTHERS], WANT),
+            apply(&[OTHERS], 1, &[WANT]),
             Change::Write {
                 list: vec![OTHERS, WANT],
-                displaced: None
+                edits: vec![OURS]
             }
         );
         assert_eq!(
-            apply(&[], WANT),
+            apply(&[], 1, &[WANT]),
             Change::Write {
                 list: vec![WANT],
-                displaced: None
+                edits: vec![OURS]
             }
         );
     }
 
     #[test]
     fn applying_twice_writes_nothing_the_second_time() {
-        assert_eq!(apply(&[OTHERS, WANT], WANT), Change::Keep);
+        assert_eq!(apply(&[OTHERS, WANT], 1, &[WANT]), Change::Keep);
     }
 
     #[test]
@@ -121,16 +171,22 @@ mod tests {
             src: RIGHT_COMMAND,
             dst: F18,
         };
-        let Change::Write { list, displaced } = apply(&[theirs, OTHERS], WANT) else {
+        let Change::Write { list, edits } = apply(&[theirs, OTHERS], 1, &[WANT]) else {
             panic!("expected a write");
         };
-        assert_eq!(list, vec![OTHERS, WANT]);
-        assert_eq!(displaced, Some(F18));
+        assert_eq!(list, vec![WANT, OTHERS]);
         assert_eq!(
-            remove(&list, WANT, displaced),
+            edits,
+            [Edit {
+                previous: Some(F18),
+                ..OURS
+            }]
+        );
+        assert_eq!(
+            remove(&list, 1, &edits),
             Change::Write {
-                list: vec![OTHERS, theirs],
-                displaced: None
+                list: vec![theirs, OTHERS],
+                edits: Vec::new()
             }
         );
     }
@@ -138,22 +194,26 @@ mod tests {
     #[test]
     fn removing_takes_only_our_mapping() {
         assert_eq!(
-            remove(&[OTHERS, WANT], WANT, None),
+            remove(&[OTHERS, WANT], 1, &[OURS]),
             Change::Write {
                 list: vec![OTHERS],
-                displaced: None
+                edits: Vec::new()
             }
         );
     }
 
     #[test]
     fn removing_leaves_a_list_someone_changed_since() {
+        let edits = [Edit {
+            previous: Some(F18),
+            ..OURS
+        }];
         let changed = Pair {
             src: RIGHT_COMMAND,
             dst: F18,
         };
-        assert_eq!(remove(&[OTHERS, changed], WANT, None), Change::Keep);
-        assert_eq!(remove(&[], WANT, Some(F18)), Change::Keep);
+        assert_eq!(remove(&[OTHERS, changed], 1, &[OURS]), Change::Keep);
+        assert_eq!(remove(&[], 1, &edits), Change::Keep);
     }
 
     #[test]
@@ -164,11 +224,77 @@ mod tests {
                 dst: index + 1,
             })
             .collect();
-        assert_eq!(apply(&many, WANT), Change::TooMany);
-        assert_eq!(remove(&many, WANT, None), Change::TooMany);
+        assert_eq!(apply(&many, 1, &[WANT]), Change::TooMany);
+        assert_eq!(remove(&many, 1, &[OURS]), Change::TooMany);
         assert!(matches!(
-            apply(&many[..MAX_MAPPINGS], WANT),
-            Change::Write { .. }
+            apply(&many[..MAX_MAPPINGS], 1, &[WANT]),
+            Change::TooMany
         ));
+    }
+
+    #[test]
+    fn rechecking_respects_later_edits_and_reconnects_with_fresh_ownership() {
+        let later = Pair {
+            src: RIGHT_COMMAND,
+            dst: F18,
+        };
+        assert_eq!(recheck(&[later], 1, &[WANT], &[OURS]), Change::Keep);
+        assert_eq!(
+            recheck(&[], 1, &[WANT], &[OURS]),
+            Change::Write {
+                list: vec![WANT],
+                edits: Vec::new()
+            }
+        );
+        assert_eq!(
+            recheck(&[later], 2, &[WANT], &[OURS]),
+            Change::Write {
+                list: vec![WANT],
+                edits: vec![Edit {
+                    id: 2,
+                    previous: Some(F18),
+                    ..OURS
+                }]
+            }
+        );
+    }
+
+    #[test]
+    fn multi_key_edits_are_atomic_and_restore_only_our_own_changes() -> Result<(), &'static str> {
+        let left = Pair {
+            src: 0x7_0000_00e2,
+            dst: 0x7_0000_00e3,
+        };
+        let right = Pair {
+            src: RIGHT_COMMAND,
+            dst: F18,
+        };
+        let before = [left, right, OTHERS];
+        let new = Pair {
+            src: 0x7_0000_00e3,
+            dst: left.src,
+        };
+        let Change::Write { list, edits } = apply(&before, 42, &[left, WANT, new]) else {
+            return Err("expected a write");
+        };
+        assert_eq!(edits.len(), 2);
+        assert_eq!(list, [left, WANT, OTHERS, new]);
+        assert_eq!(remove(&list, 999, &edits), Change::Keep);
+        let changed = Pair {
+            src: new.src,
+            dst: ESCAPE,
+        };
+        assert_eq!(
+            remove(&[left, WANT, OTHERS, changed], 42, &edits),
+            Change::Write {
+                list: vec![left, right, OTHERS, changed],
+                edits: Vec::new()
+            }
+        );
+        assert_eq!(
+            apply(&[OTHERS; MAX_MAPPINGS - 1], 42, &[left, new]),
+            Change::TooMany
+        );
+        Ok(())
     }
 }

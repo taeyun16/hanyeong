@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>한영 · 키보드 설정 시안</title>
+<style>
+*{box-sizing:border-box}
+:root{font:14px -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;color:#1c2738;--blue:#185ccc;--line:#dfe4ed;--muted:#596879}
+body{margin:0;padding:4vh 16px;background:#edf1f7}
+main{max-width:944px;margin:auto;border:1px solid #cad2df;border-radius:18px;background:#fff;box-shadow:0 15px 42px #18315215;overflow:hidden}
+header,footer,.row,.title,.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{background:#fafbfd;padding:17px 26px}
+header{border-bottom:1px solid var(--line)}
+footer{border-top:1px solid var(--line)}
+section{padding:22px 26px 24px}
+h1,h2,p{margin:0}h1{font-size:18px}h2{font-size:15px}
+.logo{background:var(--blue);color:white;border-radius:9px;padding:6px 8px;font-size:18px;font-weight:600}
+small,.notice,#message,.sub{color:var(--muted);font-size:13px;line-height:1.5}
+.push{margin-left:auto}
+button,select{font:inherit;color:inherit;background:white;border:1px solid #cfd7e1;border-radius:8px;padding:8px 12px;cursor:pointer}
+button:hover:enabled,select:hover{border-color:var(--blue);color:var(--blue)}
+button:disabled{cursor:default;opacity:.45}
+:focus-visible{outline:3px solid #84b4ff;outline-offset:2px}
+.primary,.primary:hover:enabled{color:white;background:var(--blue);border-color:var(--blue)}
+#device{font-weight:550;max-width:100%}
+.sub{margin-top:5px}
+#scroll{overflow:auto;padding:3px 0;margin:12px 0 8px}
+#board{min-width:704px;padding:11px 12px 14px;background:#e8ecf3;border:1px solid #d4dbe5;border-radius:13px;display:grid;gap:7px}
+.keys{display:flex;gap:6px}
+.key{flex:var(--weight) 1 0;min-width:0;padding:0 1px;height:45px;font-size:12px;font-weight:550;line-height:1.35;background:linear-gradient(#fff,#f9fafc);box-shadow:0 2px #c1cbd8;white-space:nowrap}
+.keys:first-child .key{height:30px}
+.key.changed{background:#dbebff;border-color:#aed0ff;color:#114da7;box-shadow:0 2px #9bbce4}
+.key[aria-pressed=true],.key[aria-pressed=true]:hover{background:var(--blue);border-color:#114fa8;color:#fff;box-shadow:0 2px #0f418c}
+.key small{color:inherit;display:block;font-size:10px;font-weight:450}
+.legend{display:flex;gap:16px;align-items:center;font-size:12px;color:var(--muted);margin-bottom:20px}
+.dot:before{content:"";display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;background:var(--blue)}
+.dot.light:before{background:#dbebff;border:1px solid #aed0ff}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:30px;border-top:1px solid var(--line);padding-top:20px}
+.edit{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:end;margin:15px 0 12px}
+label{font-size:12px;color:var(--muted)}
+.edit select{width:100%;display:block;color:#1c2738;font-size:14px;margin-top:6px;min-width:0}
+.arr{padding-bottom:10px;color:var(--muted)}
+#hint{min-height:40px;margin-top:10px;font-size:13px;color:var(--muted);line-height:1.5}
+#hint.warning{color:#9c4906}
+#changes{margin-top:6px;max-height:210px;overflow:auto}
+.rule{display:flex;align-items:center;border-bottom:1px solid #edf0f4;padding:3px 0;gap:4px}
+.rule button{border:0;background:transparent;padding:6px 4px;font-size:13px}
+.rule .pick{flex:1;display:grid;grid-template-columns:1fr 24px 1fr;text-align:left}
+.rule .pick span:last-child{color:var(--blue)}
+.rule .remove{font-size:17px;width:32px;color:var(--muted)}
+#message{flex:1;min-width:170px}
+.notice{text-align:center;margin:14px auto}
+@media(max-width:760px){body{padding:10px}section,header,footer{padding:16px}.grid{grid-template-columns:1fr;gap:12px}#device{margin:0;width:100%}.legend{flex-wrap:wrap;gap:8px}.legend .push{margin:0}#message{flex-basis:100%}.tools{gap:6px}.tools button{padding:8px}}
+</style>
+<main>
+<header>
+  <span class="logo">한</span><h1>키보드 설정</h1>
+  <select id="device" class="push" aria-label="키보드 선택">
+    <option value="ext">REALFORCE_2 · 외장</option>
+    <option value="mac">MacBook Pro · 내장</option>
+  </select>
+</header>
+<section>
+  <div class="title"><h2 id="model"></h2><span id="identity" class="push sub"></span></div>
+  <p class="sub">그림에서 바꿀 키를 고르세요. 키 아래에 새 기능이 표시됩니다.</p>
+  <div id="scroll"><div id="board" aria-label="물리 키 선택"></div></div>
+  <div class="legend"><span class="dot">선택한 키</span><span class="dot light">기능을 바꾼 키</span>
+    <span class="push">표준 배열 예시 · 실제 키 위치와 다를 수 있습니다</span></div>
+  <div class="grid">
+    <div>
+      <h2>키 변경</h2>
+      <div class="edit">
+        <label>누르는 키<select id="source"></select></label>
+        <span class="arr">→</span>
+        <label>새 기능<select id="target"></select></label>
+      </div>
+      <div class="tools">
+        <button id="assign" class="primary">이 키만 변경</button>
+        <button id="swap">두 키 맞바꾸기</button>
+      </div>
+      <p id="hint" aria-live="polite"></p>
+    </div>
+    <div>
+      <div class="title"><h2 id="count">변경 목록</h2><small class="push">× 로 개별 해제</small></div>
+      <div id="changes"></div>
+    </div>
+  </div>
+</section>
+<footer>
+  <p id="message" role="status"></p>
+  <button id="reset">기본값으로</button><button id="undo">변경 취소</button>
+  <button id="save" class="primary">시안에 적용</button>
+</footer>
+</main>
+<p class="notice">화면 시안입니다. 실제 키보드에는 적용되지 않으며 새로고침하면 예시로 돌아갑니다.</p>
+<script>
+const $ = id => document.getElementById(id);
+const letters = word => Array.from(word);
+const common = [
+  ['Esc', ...Array.from({length:12}, (_,i) => 'F'+(i+1))],
+  ['`',...letters('1234567890-='),['Delete',2]],
+  [['Tab',1.5],...letters('QWERTYUIOP[]'),['\\',1.5]],
+  [['Caps',1.8],...letters("ASDFGHJKL;'"),['Return',2.2]],
+  [['LShift',2.3],...letters('ZXCVBNM,./'),['RShift',2.7]]
+];
+const base = {LCtrl:'왼쪽 Control',RCtrl:'오른쪽 Control',LShift:'왼쪽 Shift',RShift:'오른쪽 Shift',Caps:'Caps Lock',Hangul:'한영 전환'};
+const devices = {
+  ext: {
+    title:'Windows 배열', info:'Bluetooth LE · 08ac:0301',
+    bottom:['LCtrl','LWin','LAlt',['Space',5],'RAlt','RWin','Menu','RCtrl'],
+    labels:{LWin:'왼쪽 Win',RWin:'오른쪽 Win',LAlt:'왼쪽 Alt',RAlt:'오른쪽 Alt'},
+    defaults:{RWin:'Hangul'}, example:{LAlt:'LWin',LWin:'LAlt',RAlt:'Hangul',RWin:'RAlt'}
+  },
+  mac: {
+    title:'Mac 배열', info:'내장 · 05ac:0343',
+    bottom:['LCtrl','LAlt','LWin',['Space',5],'RWin','RAlt','←','↑','↓','→'],
+    labels:{LWin:'왼쪽 ⌘',RWin:'오른쪽 ⌘',LAlt:'왼쪽 ⌥',RAlt:'오른쪽 ⌥'},
+    defaults:{RWin:'Hangul'}, example:{RWin:'Hangul'}
+  }
+};
+const names = {...base,LAlt:'왼쪽 Option',RAlt:'오른쪽 Option',LWin:'왼쪽 Command',RWin:'오른쪽 Command'};
+const keyTitle = {LCtrl:'Ctrl',RCtrl:'Ctrl',LShift:'Shift',RShift:'Shift',Caps:'Caps Lock',Hangul:'한영',LWin:'⌘',RWin:'⌘',LAlt:'⌥',RAlt:'⌥'};
+for (const d of Object.values(devices)) {
+  d.labels = {...base,...d.labels};
+  d.saved = {...d.example};
+  d.draft = {...d.saved};
+}
+let d, keys, selected, target;
+const physical = k => d.labels[k] ?? k;
+const output = k => names[k] ?? k;
+function put(map,from,to) {
+  if(from === to) delete map[from];
+  else map[from] = to;
+}
+function plan(swap) {
+  const map = {...d.draft};
+  put(map,selected,target);
+  if(swap) put(map,target,selected);
+  return map;
+}
+function check(map) {
+  const n = Object.values(map).filter(value => value === 'Hangul').length;
+  if(n !== 1) return '한영 전환은 한 키에 지정하세요. 다른 키에 한영을 지정하면 기존 한영 키는 원래 기능으로 돌아갑니다.';
+  if(Object.keys(map).length > 64) return '시안에서는 최대 64개까지 변경할 수 있습니다.';
+  return '';
+}
+function same(a,b) { return keys.every(k => a[k] === b[k]); }
+function button(parent,cls,text,action) {
+  const el = document.createElement('button');
+  el.className = cls; el.textContent = text; el.onclick = action;
+  parent.append(el);
+  return el;
+}
+function choose(k,t) {
+  selected = k;
+  target = t ?? d.draft[k] ?? k;
+  $('source').value = selected;
+  $('target').value = target;
+  draw();
+}
+function load() {
+  d = devices[$('device').value];
+  $('model').textContent = d.title;
+  $('identity').textContent = d.info;
+  $('board').replaceChildren();
+  keys = [];
+  for(const row of [...common,d.bottom]) {
+    const line = document.createElement('div');
+    line.className = 'keys';
+    $('board').append(line);
+    for(const entry of row) {
+      const [k,w] = Array.isArray(entry) ? entry : [entry,1];
+      keys.push(k);
+      const el = button(line,'key','',()=>choose(k));
+      el.dataset.code = k;
+      el.style.setProperty('--weight',w);
+    }
+  }
+  const order = ['LCtrl','RCtrl','Caps','LAlt','RAlt','LWin','RWin','LShift','RShift'];
+  const sorted = [...order,...keys.filter(k => !order.includes(k))];
+  $('source').replaceChildren(...sorted.map(k => new Option(physical(k),k)));
+  $('target').replaceChildren(...['Hangul',...sorted].map(k => new Option(output(k),k)));
+  choose('LCtrl',d.draft.LCtrl ?? 'Caps');
+}
+function describe() {
+  const a = physical(selected), b = output(target);
+  const old = Object.keys(d.draft).find(k => d.draft[k] === 'Hangul');
+  const moving = target === 'Hangul' && old && old !== selected;
+  const warning = moving ? '' : check(plan(false));
+  $('assign').disabled = !!warning || (d.draft[selected] ?? selected) === target;
+  $('swap').disabled = target === 'Hangul' || selected === target || !!check(plan(true)) || same(plan(true),d.draft);
+  $('hint').className = warning || moving ? 'warning' : '';
+  $('hint').textContent = warning || (moving ? '한영 전환을 '+physical(old)+'에서 '+a+'로 옮깁니다.' :
+    target === selected ? '이 키의 원래 기능을 사용합니다.' :
+    target === 'Hangul' ? '이 키로 한글과 영문을 전환합니다.' :
+    '이 키만 변경하면 '+a+'이(가) '+b+'로 동작합니다. 맞바꾸면 '+physical(target)+'의 기능도 '+output(selected)+'로 바뀝니다.');
+}
+function draw() {
+  for(const el of document.querySelectorAll('.key')) {
+    const k = el.dataset.code, dest = d.draft[k];
+    const label = d === devices.ext && ['LWin','RWin','LAlt','RAlt'].includes(k) ? k.slice(1) : keyTitle[k] ?? k;
+    el.textContent = label;
+    el.classList.toggle('changed',!!dest);
+    el.setAttribute('aria-pressed',String(k === selected));
+    el.title = physical(k)+' → '+output(dest ?? k);
+    el.setAttribute('aria-label',el.title);
+    if(dest) {
+      const sub = document.createElement('small');
+      sub.textContent = '→ '+(keyTitle[dest] ?? dest);
+      el.append(sub);
+    }
+  }
+  $('changes').replaceChildren();
+  $('count').textContent = '변경 목록 · '+Object.keys(d.draft).length;
+  for(const [k,t] of Object.entries(d.draft)) {
+    const line = document.createElement('div');
+    line.className = 'rule';
+    const pick = button(line,'pick','',()=>choose(k));
+    for(const text of [physical(k),'→',output(t)]) {
+      const span = document.createElement('span');
+      span.textContent = text;
+      pick.append(span);
+    }
+    const del = button(line,'remove','×',()=>{delete d.draft[k];choose(k);});
+    del.setAttribute('aria-label',physical(k)+' 변경 해제');
+    $('changes').append(line);
+  }
+  const issue = check(d.draft), clean = same(d.draft,d.saved);
+  $('save').disabled = !!issue || clean;
+  $('undo').disabled = clean;
+  $('reset').disabled = same(d.draft,d.defaults);
+  $('message').textContent = issue || (clean ? '현재 모델의 시안 설정입니다.' : '현재 모델에 적용하지 않은 변경이 있습니다.');
+  describe();
+}
+$('source').onchange = e => choose(e.target.value);
+$('target').onchange = e => {target = e.target.value;describe();};
+$('device').onchange = load;
+$('assign').onclick = () => {
+  if(target === 'Hangul') for(const k of keys) if(d.draft[k] === 'Hangul') delete d.draft[k];
+  d.draft = plan(false);draw();
+};
+$('swap').onclick = () => {d.draft = plan(true);draw();};
+$('undo').onclick = () => {d.draft = {...d.saved};choose(selected);};
+$('reset').onclick = () => {d.draft = {...d.defaults};choose(selected);};
+$('save').onclick = () => {
+  d.saved = {...d.draft};draw();
+  $('message').textContent = '이 모델의 시안에 적용했습니다.';
+};
+load();
+</script>
+</html>

@@ -1,4 +1,4 @@
-//! `install` 과 `uninstall`: `/Applications/hanyeong.app`(쓸 수 없으면 `~/Applications`)을 만들고
+//! `install` 과 `uninstall`: `/Applications/hanyeong.app`을 만들고
 //! 로그인할 때 뜨게 한다.
 //!
 //! brew·curl·cargo 어느 쪽으로 받았든 실행 파일 하나만 있으면 된다. 지금 도는 실행 파일을 번들 안에
@@ -40,11 +40,32 @@ pub(crate) fn domain() -> Option<String> {
     (!uid.is_empty() && uid.bytes().all(|byte| byte.is_ascii_digit())).then(|| format!("gui/{uid}"))
 }
 
+// bootout 성공 직후에도 launchd가 SIGTERM을 처리하는 이전 앱을 잠시 보유할 수 있다.
+// 같은 이름의 bootstrap과 복구가 함께 실패하지 않도록 등록 해제를 확인한다.
+const UNLOAD_POLLS: usize = 50;
+
+fn wait_for_unload(mut loaded: impl FnMut() -> bool, mut wait: impl FnMut()) {
+    for _ in 0..UNLOAD_POLLS {
+        if !loaded() {
+            return;
+        }
+        wait();
+    }
+}
+
 /// 돌고 있으면 멈춘다. 멈출 때 `run` 이 매핑과 단축키를 스스로 되돌린다.
-fn stop(domain: &str) {
-    quiet("launchctl", &["bootout", &format!("{domain}/{LABEL}")]);
+fn stop(domain: &str) -> bool {
+    let service = format!("{domain}/{LABEL}");
+    let stopped = quiet("launchctl", &["bootout", &service]);
+    if stopped {
+        wait_for_unload(
+            || quiet("launchctl", &["print", &service]),
+            || std::thread::sleep(std::time::Duration::from_millis(100)),
+        );
+    }
     // 권한 안내를 새로 하도록 지난 표시를 지운다.
     quiet("defaults", &["delete", LABEL, "trust.prompted"]);
+    stopped
 }
 
 fn remove_dir(path: &str) -> io::Result<()> {
@@ -54,7 +75,7 @@ fn remove_dir(path: &str) -> io::Result<()> {
     }
 }
 
-fn remove_file(path: &str) -> io::Result<()> {
+pub(crate) fn remove_file(path: &str) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
@@ -99,49 +120,127 @@ fn passing(paths: &Paths, found: Found) {
     }
 }
 
-/// 앞의 자리부터 번들을 써 본다. 쓴 자리를 돌려준다.
-fn place(home: &str, me: u32, exe: &[u8]) -> Option<Paths> {
-    for paths in install::candidates(home) {
-        let found = found(&paths, me);
-        if install::spot(found) == Spot::Pass {
-            passing(&paths, found);
-            continue;
-        }
-        match write_bundle(&paths, exe) {
-            Ok(()) => return Some(paths),
-            Err(error) if install::try_next(error.kind()) => {
-                out!("{} 에 쓸 수 없어({error}) 다음 자리에 둡니다.", paths.app);
-                // 비었거나 내 것이던 자리라, 쓰다 만 것은 지운다.
-                let _ = remove_dir(&paths.app);
-            }
-            Err(error) => {
-                err!("hanyeong: 설치하지 못했습니다: {}: {error}", paths.app);
-                return None;
-            }
-        }
-    }
-    err!("hanyeong: 앱을 둘 자리가 없습니다");
-    None
+/// 대상과 같은 볼륨에 새 파일과 이전 버전을 따로 보관한다.
+pub(crate) struct Staged<'a> {
+    dest: &'a str,
+    dir: String,
+    pub(crate) new: String,
+    cleanup: fn(&str) -> io::Result<()>,
 }
 
-/// 설치한 자리가 아닌 곳에 남은 내 번들을 지운다. 0.1.3 까지는 `~/Applications` 에 두었다.
-fn clear_others(home: &str, me: u32, installed: &Paths) {
-    for paths in install::candidates(home) {
-        if paths.app == installed.app || !install::removable(found(&paths, me)) {
-            continue;
-        }
-        match remove_dir(&paths.app) {
-            Ok(()) => out!("예전 자리의 앱을 지웠습니다: {}", paths.app),
-            Err(error) => err!(
-                "hanyeong: 예전 자리의 앱을 지우지 못했습니다: {}: {error}",
-                paths.app
-            ),
-        }
+impl<'a> Staged<'a> {
+    pub(crate) fn prepare(
+        dest: &'a str,
+        name: &str,
+        cleanup: fn(&str) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let dir = format!("{dest}.install-{}", std::process::id());
+        fs::create_dir(&dir)?;
+        Ok(Self {
+            dest,
+            new: format!("{dir}/{name}"),
+            dir,
+            cleanup,
+        })
     }
+
+    fn replace(&self, next: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        let backup = format!("{}/old", self.dir);
+        let had_old = match fs::rename(self.dest, &backup) {
+            Ok(()) => true,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+        };
+        let result = fs::rename(&self.new, self.dest).and_then(|()| {
+            next().inspect_err(|_| {
+                if let Err(e) = fs::rename(self.dest, &self.new) {
+                    err!(
+                        "hanyeong: 새 설치본을 치우지 못했습니다: {}: {e}",
+                        self.dest
+                    );
+                }
+            })
+        });
+        if had_old {
+            if result.is_err() {
+                if let Err(e) = fs::rename(&backup, self.dest) {
+                    err!("hanyeong: 이전 설치본을 복원하지 못했습니다: {backup}: {e}");
+                }
+            } else if let Err(e) = (self.cleanup)(&backup) {
+                err!("hanyeong: 이전 설치본을 지우지 못했습니다: {backup}: {e}");
+            }
+        }
+        result
+    }
+}
+
+impl Drop for Staged<'_> {
+    fn drop(&mut self) {
+        let _ = (self.cleanup)(&self.new);
+        // 복원에 실패해 old 가 남았다면 상위 폴더도 보존한다.
+        let _ = fs::remove_dir(&self.dir);
+    }
+}
+
+/// 새 번들과 로그인 항목을 모두 준비한 뒤에만 기존 로그인 항목을 멈춘다.
+fn place(
+    home: &str,
+    domain: &str,
+    me: u32,
+    paths: &Paths,
+    exe: &[u8],
+    mut keys: Keys,
+) -> io::Result<()> {
+    let existing = found(paths, me);
+    if install::spot(existing) == Spot::Refuse {
+        passing(paths, existing);
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "다른 앱과 이름이 겹칩니다",
+        ));
+    }
+    crate::layouts::load(home, &mut keys)?;
+    let dest = crate::layouts::path(home);
+    let settings = crate::layouts::prepare(home, &keys, &dest)?;
+    let app = Staged::prepare(&paths.app, "hanyeong.app", remove_dir)?;
+    let staged = Paths::with_apps(home, &app.dir);
+    write_bundle(&staged, exe)?;
+    sign(home, &staged)?;
+    fs::create_dir_all(&paths.agents)?;
+    fs::create_dir_all(&paths.logs)?;
+    if fs::symlink_metadata(&paths.agent).is_ok_and(|m| !m.is_file()) {
+        return Err(io::Error::other(
+            "로그인 항목 경로에 일반 파일이 아닌 항목이 있습니다",
+        ));
+    }
+    let agent = Staged::prepare(&paths.agent, "new", remove_file)?;
+    fs::write(&agent.new, install::launch_agent(paths, keys))?;
+    if found(paths, me) != existing {
+        return Err(io::Error::other("설치 중 대상 앱이 바뀌었습니다"));
+    }
+    let start = || {
+        let status = Command::new("/bin/launchctl")
+            .args(["bootstrap", domain, &paths.agent])
+            .status()?;
+        if !status.success() {
+            return Err(io::Error::other(format!(
+                "로그인 항목을 등록하지 못했습니다 (launchctl {status}). 로그인한 사용자의 터미널에서 다시 설치하세요"
+            )));
+        }
+        Ok(())
+    };
+    let stopped = stop(domain);
+    let result = app.replace(|| agent.replace(|| settings.replace(start)));
+    if result.is_err() && stopped && start().is_err() {
+        err!(
+            "hanyeong: 이전 로그인 항목을 다시 켜지 못했습니다: {}",
+            paths.agent
+        );
+    }
+    result
 }
 
 fn write_bundle(paths: &Paths, exe: &[u8]) -> io::Result<()> {
-    remove_dir(&paths.app)?;
     fs::create_dir_all(&paths.macos)?;
     fs::create_dir_all(&paths.resources)?;
     fs::write(&paths.exe, exe)?;
@@ -157,12 +256,6 @@ fn write_bundle(paths: &Paths, exe: &[u8]) -> io::Result<()> {
         err!("hanyeong: 아이콘을 만들지 못했습니다. 아이콘 없이 설치합니다");
     }
     remove_file(&png)
-}
-
-fn write_agent(paths: &Paths, keys: Keys) -> io::Result<()> {
-    fs::create_dir_all(&paths.agents)?;
-    fs::create_dir_all(&paths.logs)?;
-    fs::write(&paths.agent, install::launch_agent(paths, keys))
 }
 
 /// `tools/setup_signing.sh` 로 만든 인증서의 SHA-1. 신뢰 설정을 바꾸지 않은 인증서라 이름이 아니라
@@ -186,7 +279,7 @@ fn local_identity(home: &str) -> Option<String> {
 
 /// 서명한다. 전용 인증서가 있으면 그것으로, 없으면 임시(ad-hoc) 서명. 고정 서명이면 접근성 권한이
 /// "이 인증서로 서명한 dev.hanyeong" 에 묶여 새 버전을 설치해도 남는다.
-fn sign(home: &str, paths: &Paths) {
+fn sign(home: &str, paths: &Paths) -> io::Result<()> {
     let identity = local_identity(home);
     let with = identity.as_deref().unwrap_or("-");
     let signed = quiet(
@@ -195,7 +288,7 @@ fn sign(home: &str, paths: &Paths) {
     );
     match (signed, identity.is_some()) {
         (false, _) => {
-            err!("hanyeong: 서명하지 못했습니다(codesign). 접근성 권한이 붙지 않을 수 있습니다")
+            return Err(io::Error::other("서명하지 못했습니다(codesign)"));
         }
         (true, true) => {
             out!("전용 인증서로 서명했습니다. 새 버전을 설치해도 접근성 권한이 남습니다.")
@@ -204,6 +297,7 @@ fn sign(home: &str, paths: &Paths) {
             "임시 서명입니다. 새 버전을 설치하면 접근성 권한을 다시 줘야 할 수 있습니다(README 의 \"권한 유지하기\")."
         ),
     }
+    Ok(())
 }
 
 pub fn install(keys: Keys) -> bool {
@@ -223,27 +317,36 @@ pub fn install(keys: Keys) -> bool {
             return false;
         }
     };
-    stop(&domain);
-    let Some(paths) = place(&home, me, &exe) else {
-        return false;
-    };
-    if let Err(error) = write_agent(&paths, keys) {
-        err!("hanyeong: 설치하지 못했습니다: {error}");
+    let paths = Paths::under(&home);
+    if let Err(error) = place(&home, &domain, me, &paths, &exe, keys) {
+        err!("hanyeong: 설치하지 못했습니다: {}: {error}", paths.app);
+        if matches!(
+            error.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+        ) {
+            err!("hanyeong: /Applications 와 사용자 Library 폴더의 쓰기 권한을 확인하세요.");
+        }
         return false;
     }
-    clear_others(&home, me, &paths);
-    sign(&home, &paths);
-    if !quiet("launchctl", &["bootstrap", &domain, &paths.agent]) {
-        err!(
-            "hanyeong: 로그인 항목을 등록하지 못했습니다: {}",
-            paths.agent
-        );
-        return false;
+    let legacy = Paths::legacy(&home);
+    // ~/Applications 자체가 /Applications 를 가리키는 경우에는 같은 앱이다.
+    if install::removable(found(&legacy, me))
+        && let (Ok(old), Ok(new)) = (fs::metadata(&legacy.app), fs::metadata(&paths.app))
+        && (old.dev(), old.ino()) != (new.dev(), new.ino())
+    {
+        match remove_dir(&legacy.app) {
+            Ok(()) => out!("예전 자리의 앱을 지웠습니다: {}", legacy.app),
+            Err(error) => err!(
+                "hanyeong: 예전 자리의 앱을 지우지 못했습니다: {}: {error}",
+                legacy.app
+            ),
+        }
     }
     out!("설치했습니다: {}", paths.app);
     out!("로그: {}", paths.log);
     out!(
-        "처음이면 손쉬운 사용 화면이 열립니다. 목록에서 hanyeong 을 켜면 10초 안에 메뉴바에 '한' 이 뜹니다."
+        "시스템 설정 → 개인정보 보호 및 보안 → 기기 제어 및 데이터 접근(일부 버전은 손쉬운 사용)에서 \
+         hanyeong을 켜 주세요. 메뉴바에는 한글일 때 '한', 영문일 때 'A', 언어를 확인할 수 없을 때 '↔'가 나타납니다."
     );
     true
 }
@@ -269,7 +372,7 @@ pub fn uninstall() -> bool {
             false
         }
     };
-    for paths in install::candidates(&home) {
+    for paths in [Paths::under(&home), Paths::legacy(&home)] {
         let found = found(&paths, me);
         if !install::removable(found) {
             passing(&paths, found);
@@ -285,4 +388,92 @@ pub fn uninstall() -> bool {
     }
     out!("접근성 목록의 항목은 남습니다. 지우려면: tccutil reset Accessibility {LABEL}");
     done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str, test: impl FnOnce(&str) -> io::Result<()>) -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("hanyeong-{name}-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let result = test(&root.to_string_lossy());
+        fs::remove_dir_all(root)?;
+        result
+    }
+
+    #[test]
+    fn bootout_may_return_before_the_service_disappears() {
+        let mut waits = 0;
+        let mut registered = [true, true, true, false].into_iter();
+        wait_for_unload(|| registered.next().unwrap_or(false), || waits += 1);
+        assert_eq!(waits, 3);
+        wait_for_unload(|| false, || waits += 1);
+        assert_eq!(waits, 3);
+        let mut timeout = 0;
+        wait_for_unload(|| true, || timeout += 1);
+        assert_eq!(timeout, UNLOAD_POLLS);
+    }
+
+    #[test]
+    fn blocked_global_destination_preserves_the_home_bundle_and_agent() -> io::Result<()> {
+        fixture("blocked", |home| {
+            let legacy = Paths::legacy(home);
+            fs::create_dir_all(&legacy.macos)?;
+            fs::write(&legacy.info_plist, install::info_plist("0.1.3"))?;
+            fs::create_dir_all(&legacy.agents)?;
+            fs::write(&legacy.agent, "old")?;
+            let apps = format!("{home}/system");
+            fs::create_dir(&apps)?;
+            let system = Paths::with_apps(home, &apps);
+            fs::write(&system.app, "other")?;
+            let result = place(
+                home,
+                "test",
+                fs::metadata(home)?.uid(),
+                &system,
+                &[],
+                Keys::default(),
+            );
+            assert_eq!(
+                result.err().map(|e| e.kind()),
+                Some(io::ErrorKind::AlreadyExists)
+            );
+            assert_eq!(fs::read_to_string(&legacy.agent)?, "old");
+            assert_eq!(
+                fs::read_to_string(&legacy.info_plist)?,
+                install::info_plist("0.1.3")
+            );
+            assert_eq!(fs::read_to_string(&system.app)?, "other");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn failed_registration_rolls_back_both_replacements() -> io::Result<()> {
+        fixture("rollback", |dir| {
+            let app = format!("{dir}/app");
+            let agent = format!("{dir}/agent");
+            let bundle = Staged::prepare(&app, "hanyeong.app", remove_dir)?;
+            let plist = Staged::prepare(&agent, "new", remove_file)?;
+            fs::create_dir(&app)?;
+            fs::write(format!("{app}/old"), "old")?;
+            fs::create_dir(&bundle.new)?;
+            fs::write(&agent, "old")?;
+            fs::write(&plist.new, "new")?;
+            let result = bundle.replace(|| {
+                plist.replace(|| {
+                    assert_eq!(fs::read_to_string(&agent)?, "new");
+                    Err(io::Error::other("bootstrap"))
+                })
+            });
+            assert!(result.is_err());
+            assert_eq!(fs::read_to_string(&agent)?, "old");
+            assert_eq!(fs::read_to_string(format!("{app}/old"))?, "old");
+            bundle.replace(|| plist.replace(|| Ok(())))?;
+            assert_eq!(fs::read_to_string(&agent)?, "new");
+            assert!(!std::path::Path::new(&format!("{app}/old")).exists());
+            Ok(())
+        })
+    }
 }

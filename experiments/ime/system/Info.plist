@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.hanyeong.inputmethod.Lab</string>
+<key>CFBundleExecutable</key><string>HanyeongLabIM</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleName</key><string>Hanyeong Lab</string>
+<key>CFBundleDisplayName</key><string>Hanyeong Lab</string>
+<key>CFBundleIconFile</key><string>AppIcon.icns</string>
+<key>LSBackgroundOnly</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+<key>InputMethodConnectionName</key><string>dev.hanyeong.inputmethod.Lab_Connection</string>
+<key>InputMethodServerControllerClass</key><string>HYLabController</string>
+<key>tsInputMethodCharacterRepertoireKey</key><array><string>Hang</string><string>Latn</string></array>
+<key>tsInputMethodIconFileKey</key><string>LabKeyboardTemplate.png</string>
+<key>TISIconIsTemplate</key><true/>
+<key>TISInputSourceID</key><string>dev.hanyeong.inputmethod.Lab</string>
+<key>TISIntendedLanguage</key><string>ko</string>
+<key>tsInputMethodVisibleKey</key><true/>
+</dict></plist>

@@ -62,6 +62,15 @@ pub enum TargetKey {
 }
 
 impl TargetKey {
+    /// 한영 신호와 겹치지 않도록 숫자열 Fn 전용 신호를 고른다.
+    #[must_use]
+    pub const fn fn_signal(self) -> Self {
+        match self {
+            Self::F20 => Self::F19,
+            _ => Self::F20,
+        }
+    }
+
     pub const ALL: [Self; 8] = [
         Self::F13,
         Self::F14,

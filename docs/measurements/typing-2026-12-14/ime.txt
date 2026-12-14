@@ -1,0 +1,12 @@
+START route=ime listener=1
+WARM route=ime target=1 sourceOK=1 firstSeen=1 firstOK=1 finalOK=1 gap_ms=374.594334 delivery_ms=1.879291 client_ms=10.999334 letter_ms=12.878625 total_ms=387.472959
+WARM route=ime target=0 sourceOK=1 firstSeen=1 firstOK=1 finalOK=1 gap_ms=316.193292 delivery_ms=2.134666 client_ms=2.200959 letter_ms=4.335625 total_ms=320.528917
+TRIAL route=ime target=1 sourceOK=1 firstSeen=1 firstOK=1 finalOK=1 gap_ms=271.026583 delivery_ms=1.845875 client_ms=5.742042 letter_ms=7.587917 total_ms=278.614500
+TRIAL route=ime target=0 sourceOK=1 firstSeen=1 firstOK=1 finalOK=1 gap_ms=299.965125 delivery_ms=2.198833 client_ms=2.075542 letter_ms=4.274375 total_ms=304.239500
+TRIAL route=ime target=1 sourceOK=1 firstSeen=1 firstOK=1 finalOK=1 gap_ms=434.086375 delivery_ms=2.019416 client_ms=3.604084 letter_ms=5.623500 total_ms=439.709875
+TRIAL route=ime target=0 sourceOK=1 firstSeen=1 firstOK=1 finalOK=1 gap_ms=254.377084 delivery_ms=3.250041 client_ms=2.067375 letter_ms=5.317416 total_ms=259.694500
+TRIAL route=ime target=1 sourceOK=1 firstSeen=1 firstOK=1 finalOK=1 gap_ms=255.136875 delivery_ms=1.991000 client_ms=2.979791 letter_ms=4.970791 total_ms=260.107666
+TRIAL route=ime target=0 sourceOK=1 firstSeen=1 firstOK=1 finalOK=1 gap_ms=225.595666 delivery_ms=2.101500 client_ms=2.404542 letter_ms=4.506042 total_ms=230.101708
+TRIAL route=ime target=1 sourceOK=1 firstSeen=1 firstOK=1 finalOK=1 gap_ms=195.106708 delivery_ms=3.496209 client_ms=4.319500 letter_ms=7.815709 total_ms=202.922417
+TRIAL route=ime target=0 sourceOK=1 firstSeen=1 firstOK=1 finalOK=1 gap_ms=239.829375 delivery_ms=2.059333 client_ms=12.292917 letter_ms=14.352250 total_ms=254.181625
+DONE controls=2 trials=8 correct=8 sameSource=1 reason=8회 중 8회 일치

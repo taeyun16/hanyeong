@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>한영 입력 확인 · Hanyeong Lab</title>
+<style>
+  :root { color-scheme:light dark; font:17px/1.6 system-ui; --ink:#165e50; --bg:#f2f6f3; --card:#fff }
+  @media (prefers-color-scheme:dark) { :root { --ink:#91e2c9; --bg:#11211e; --card:#1a312c } }
+  body { background:var(--bg); margin:0; padding:10vh 6vw }
+  main { max-width:620px; margin:auto }
+  h1 { margin:.2em 0; letter-spacing:-.04em; font-size:clamp(30px,5vw,44px) }
+  b, output { color:var(--ink); font-weight:650 }
+  section { margin:2em 0 1em; display:flex; gap:.6em; align-items:center; flex-wrap:wrap }
+  kbd { background:var(--card); padding:.35em .7em; border-radius:8px; border-bottom:3px solid #8885; font:600 1em system-ui }
+  input { box-sizing:border-box; width:100%; padding:.6em; font:500 36px system-ui;
+          background:var(--card); border:1px solid #8888; border-radius:12px; margin:8px 0 14px }
+  input:focus { outline:3px solid var(--ink) }
+  small { display:block; margin-top:2em; opacity:.8 }
+</style>
+<main>
+  <b>HANYEONG LAB　/　Safari</b>
+  <h1>한영 입력 확인</h1>
+  입력 메뉴에서 Hanyeong Lab을 선택하세요. 전환할 때만 Shift를 누르고,
+  R과 K는 한 번씩 차례로 누르세요. 공백과 Enter는 필요 없어요.
+  <section><kbd>Shift + Space</kbd> → <kbd>R</kbd><kbd>K</kbd> → <kbd>Shift + Space</kbd> → <kbd>R</kbd><kbd>K</kbd></section>
+  <label for="sample">예상 결과　<b>가rk</b></label>
+  <input id="sample" autofocus autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+  <output for="sample" aria-live="polite">입력을 기다리고 있어요.</output>
+  <small>시험 문구만 입력하세요. 이 페이지는 입력 내용을 저장하거나 전송하지 않습니다.</small>
+</main>
+<script>
+  const field = document.querySelector('input');
+  const result = document.querySelector('output');
+  function check() {
+    result.textContent = field.value === '가rk' ? '일치 · 가rk' :
+      field.value === 'rk가' ? '반대 순서 · rk가' :
+      field.value ? '입력 중이거나 예상 결과와 달라요.' : '입력을 기다리고 있어요.';
+  }
+  field.addEventListener('input', check);
+  field.addEventListener('compositionend', check);
+  window.addEventListener('pagehide', () => { field.value = ''; check(); });
+</script>
+</html>

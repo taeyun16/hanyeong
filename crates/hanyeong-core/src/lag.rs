@@ -1,4 +1,4 @@
-//! 실제로 누른 한영 키가 hanyeong 의 탭에 닿기까지 기다린 시간.
+//! 한영 키의 도착 지연과 선택적으로 수집하는 일반 키 표본·한영 신호 전송 시간.
 //!
 //! 기기가 바쁠 때 전환이 가끔 늦다는 보고(2026-11-26)를 실제 사용 중에 숫자로 잡으려는 것이다.
 //! 키가 만들어진 시각과 콜백이 불린 시각의 차이라, 시스템(WindowServer, 앞선 탭)과 hanyeong 이
@@ -17,6 +17,30 @@ pub const BUCKETS: usize = BOUNDS_MS.len() + 1;
 pub const SLOW_MS: u64 = 50;
 /// `SLOW_MS` 부터 시작하는 칸.
 pub const SLOW_BUCKET: usize = 4;
+/// 진단을 켠 뒤 첫 일반 키 누름부터 이 간격으로 한 번씩 잰다. 자동 반복도 누름이다.
+pub const SAMPLE_INTERVAL: u64 = 16;
+
+/// 키 값이나 시각을 보관하지 않고 진단을 다시 켠 경우에도 첫 표본을 얻는다.
+#[derive(Default)]
+pub struct Sampler {
+    generation: u64,
+    skip: u64,
+}
+
+impl Sampler {
+    /// 진단 중인 일반 키의 누름마다 호출한다. 세대는 진단을 켤 때마다 바뀐다.
+    #[inline]
+    pub fn sample(&mut self, generation: u64) -> bool {
+        if self.generation != generation || self.skip == 0 {
+            self.generation = generation;
+            self.skip = SAMPLE_INTERVAL.saturating_sub(1);
+            true
+        } else {
+            self.skip = self.skip.saturating_sub(1);
+            false
+        }
+    }
+}
 
 /// mach 틱을 나노초로 바꾸는 비율(`mach_timebase_info`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,6 +102,8 @@ pub struct Lag {
     /// 만든 시각을 읽을 수 없던 누름 수.
     pub unknown: u64,
     pub max_ns: u64,
+    /// 측정할 수 있었던 표본의 합. 5 ms 아래의 전송 시간도 평균으로 비교한다.
+    pub total_ns: u64,
 }
 
 impl Lag {
@@ -89,6 +115,7 @@ impl Lag {
                     *count = count.saturating_add(1);
                 }
                 self.max_ns = self.max_ns.max(waited);
+                self.total_ns = self.total_ns.saturating_add(waited);
             }
             None => self.unknown = self.unknown.saturating_add(1),
         }
@@ -101,6 +128,7 @@ impl Lag {
         }
         self.unknown = self.unknown.saturating_add(other.unknown);
         self.max_ns = self.max_ns.max(other.max_ns);
+        self.total_ns = self.total_ns.saturating_add(other.total_ns);
     }
 
     /// 시간을 잰 누름 수.
@@ -111,6 +139,11 @@ impl Lag {
             .fold(0, |sum, count| sum.saturating_add(*count))
     }
 
+    #[must_use]
+    pub fn mean_ns(&self) -> Option<u64> {
+        self.total_ns.checked_div(self.measured())
+    }
+
     /// 50 ms 이상 기다린 누름 수.
     #[must_use]
     pub fn slow(&self) -> u64 {
@@ -119,6 +152,21 @@ impl Lag {
             .unwrap_or_default()
             .iter()
             .fold(0, |sum, count| sum.saturating_add(*count))
+    }
+}
+
+/// 일반 키의 도착 대기와 한영 신호 생성·전송 호출의 소요 시간을 구분한다.
+/// 어느 쪽도 시스템 입력 소스 전환 완료까지의 시간은 포함하지 않는다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Diagnostics {
+    pub ordinary: Lag,
+    pub pulse: Lag,
+}
+
+impl Diagnostics {
+    pub fn add(&mut self, other: &Self) {
+        self.ordinary.add(&other.ordinary);
+        self.pulse.add(&other.pulse);
     }
 }
 
@@ -134,6 +182,35 @@ mod tests {
     };
     /// 15일 켜져 있던 기기의 지금(ns).
     const NOW: u64 = 15 * 24 * 3600 * 1_000 * MS;
+
+    #[test]
+    fn first_sample_then_every_sixteenth_down_or_on_reactivation() {
+        let mut sampler = Sampler::default();
+        for press in 1..=37 {
+            assert_eq!(sampler.sample(1), matches!(press, 1 | 17 | 33));
+        }
+        assert!(sampler.sample(3));
+        assert!(!sampler.sample(3));
+    }
+
+    #[test]
+    fn diagnostics_keep_arrivals_and_pulses_separate_across_intervals() {
+        let mut total = Diagnostics::default();
+        assert_eq!(total.pulse.mean_ns(), None);
+        total.ordinary.record(Some(61 * MS));
+        total.pulse.record(Some(15_000));
+        let mut second = Diagnostics::default();
+        second.ordinary.record(None);
+        second.pulse.record(Some(9_000));
+        total.add(&second);
+        assert_eq!(total.ordinary.mean_ns(), Some(61 * MS));
+        assert_eq!(total.ordinary.unknown, 1);
+        assert_eq!(total.ordinary.slow(), 1);
+        assert_eq!(total.pulse.mean_ns(), Some(12_000));
+        assert_eq!(total.pulse.max_ns, 15_000);
+        assert_eq!(total.pulse.slow(), 0);
+        assert_eq!(total.pulse.measured(), 2);
+    }
 
     #[test]
     fn a_creation_time_in_nanoseconds_is_read_as_is() {

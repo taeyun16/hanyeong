@@ -2,11 +2,7 @@
 //!
 //! 여기서는 내용과 자리만 정한다. 파일을 쓰고 `codesign`·`launchctl` 을 부르는 일은 `hanyeong` 이 한다.
 //!
-//! 앱은 다른 앱들처럼 `/Applications` 에 둔다. 그곳은 admin 그룹이 쓸 수 있어(root:admin, 775) 보통의
-//! 사용자는 암호 없이 쓰고, 쓸 수 없는 사용자는 홈 폴더의 `~/Applications` 에 둔다. 로그인 항목과 로그는
-//! 사용자마다 따로라 늘 홈 폴더에 둔다.
-
-use std::io;
+//! 앱은 `/Applications` 에만 설치한다. 로그인 항목과 로그는 사용자마다 홈 폴더에 둔다.
 
 use crate::args::Keys;
 
@@ -16,7 +12,7 @@ pub const LABEL: &str = "dev.hanyeong";
 /// `tools/setup_signing.sh` 가 로그인 키체인에 만드는 자체 서명 인증서의 이름.
 pub const SIGNING_CERT: &str = "hanyeong Local Signing";
 
-/// 모든 사용자가 보는 응용 프로그램 폴더. 먼저 여기에 둔다.
+/// 모든 사용자가 보는 응용 프로그램 폴더. 설치 대상은 이곳 하나뿐이다.
 pub const SYSTEM_APPS: &str = "/Applications";
 
 /// 설치에 쓰는 경로들. 앱은 `apps` 폴더에, 로그인 항목과 로그는 홈 폴더에 둔다.
@@ -40,7 +36,13 @@ impl Paths {
         Self::with_apps(home, SYSTEM_APPS)
     }
 
-    /// 앱을 `apps` 폴더에 둔다.
+    /// 예전 설치본을 정리하거나 제거할 때만 쓴다.
+    #[must_use]
+    pub fn legacy(home: &str) -> Self {
+        Self::with_apps(home, &format!("{home}/Applications"))
+    }
+
+    /// 설치 전 준비할 번들도 같은 구조로 만든다.
     #[must_use]
     pub fn with_apps(home: &str, apps: &str) -> Self {
         let app = format!("{apps}/hanyeong.app");
@@ -60,15 +62,6 @@ impl Paths {
     }
 }
 
-/// 앱을 둘 자리들. 앞의 것부터 시도한다: `/Applications`, 그다음 `~/Applications`.
-#[must_use]
-pub fn candidates(home: &str) -> [Paths; 2] {
-    [
-        Paths::under(home),
-        Paths::with_apps(home, &format!("{home}/Applications")),
-    ]
-}
-
 /// 앱 자리에 이미 있는 것.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Found {
@@ -86,15 +79,15 @@ pub enum Found {
 pub enum Spot {
     /// 비었거나 내 것이니 새로 쓴다.
     Use,
-    /// 남의 것이니 건드리지 않고 다음 자리로 간다.
-    Pass,
+    /// 다른 앱이나 다른 사용자의 번들이므로 설치하지 않는다.
+    Refuse,
 }
 
 #[must_use]
 pub const fn spot(found: Found) -> Spot {
     match found {
         Found::Nothing | Found::Ours { mine: true } => Spot::Use,
-        Found::Ours { mine: false } | Found::Other => Spot::Pass,
+        Found::Ours { mine: false } | Found::Other => Spot::Refuse,
     }
 }
 
@@ -102,16 +95,6 @@ pub const fn spot(found: Found) -> Spot {
 #[must_use]
 pub const fn removable(found: Found) -> bool {
     matches!(found, Found::Ours { mine: true })
-}
-
-/// 이 오류로 쓰지 못했으면 다음 자리를 시도한다. 권한이 없는 것만 그렇고, 디스크가 찬 것 같은 다른
-/// 오류는 다음 자리에서도 같으므로 멈춘다.
-#[must_use]
-pub fn try_next(kind: io::ErrorKind) -> bool {
-    matches!(
-        kind,
-        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
-    )
 }
 
 /// Info.plist 의 `CFBundleIdentifier` 가 우리 것인지. 키와 값 사이의 공백·줄바꿈은 상관없다.
@@ -229,16 +212,15 @@ mod tests {
     }
 
     #[test]
-    fn applications_is_tried_before_the_home_folder() {
-        let [first, second] = candidates("/Users/me");
-        assert_eq!(first, Paths::under("/Users/me"));
-        assert_eq!(second.app, "/Users/me/Applications/hanyeong.app");
-        assert_eq!(
-            second.exe,
-            "/Users/me/Applications/hanyeong.app/Contents/MacOS/hanyeong"
-        );
-        assert_eq!(second.agent, first.agent);
-        assert_eq!(second.log, first.log);
+    fn the_legacy_bundle_shares_the_agent_but_is_never_its_install_target() {
+        let system = Paths::under("/Users/me");
+        let legacy = Paths::legacy("/Users/me");
+        assert_eq!(legacy.app, "/Users/me/Applications/hanyeong.app");
+        assert_eq!(legacy.agent, system.agent);
+        assert_eq!(legacy.log, system.log);
+        let agent = launch_agent(&system, Keys::default());
+        assert!(agent.contains(&system.exe));
+        assert!(!agent.contains(&legacy.app));
     }
 
     #[test]
@@ -262,8 +244,8 @@ mod tests {
         assert_eq!(spot(Found::Nothing), Spot::Use);
         assert_eq!(spot(Found::Ours { mine: true }), Spot::Use);
         // 이 Mac 의 다른 사용자가 설치한 것: 지우면 그 사람의 hanyeong 이 사라진다.
-        assert_eq!(spot(Found::Ours { mine: false }), Spot::Pass);
-        assert_eq!(spot(Found::Other), Spot::Pass);
+        assert_eq!(spot(Found::Ours { mine: false }), Spot::Refuse);
+        assert_eq!(spot(Found::Other), Spot::Refuse);
     }
 
     #[test]
@@ -275,19 +257,10 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_we_may_not_write_falls_back_to_the_next() {
-        // 2026-12-07 이 Mac: /Applications 는 drwxrwxr-x root:admin. admin 이 아니면 쓰지 못한다.
-        assert!(try_next(io::ErrorKind::PermissionDenied));
-        assert!(try_next(io::ErrorKind::ReadOnlyFilesystem));
-        assert!(!try_next(io::ErrorKind::StorageFull));
-        assert!(!try_next(io::ErrorKind::NotFound));
-        assert!(!try_next(io::ErrorKind::Other));
-    }
-
-    #[test]
     fn the_agent_runs_the_bundle_with_the_chosen_keys() {
         let paths = Paths::under("/Users/me");
         let keys = Keys {
+            profiles: Vec::new(),
             source: SourceKey::CapsLock,
             target: TargetKey::F18,
         };
@@ -306,14 +279,10 @@ mod tests {
 
     #[test]
     fn odd_characters_in_a_home_folder_do_not_break_the_plist() {
-        let [system, home] = candidates("/Users/a&b <c>");
-        let system = launch_agent(&system, Keys::default());
-        let home = launch_agent(&home, Keys::default());
-        for agent in [&system, &home] {
-            assert!(agent.contains("/Users/a&amp;b &lt;c&gt;/Library/Logs/"));
-            assert!(!agent.contains("a&b"));
-        }
-        assert!(home.contains("/Users/a&amp;b &lt;c&gt;/Applications/"));
+        let paths = Paths::under("/Users/a&b <c>");
+        let agent = launch_agent(&paths, Keys::default());
+        assert!(agent.contains("/Users/a&amp;b &lt;c&gt;/Library/Logs/"));
+        assert!(!agent.contains("a&b"));
     }
 
     #[test]

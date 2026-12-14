@@ -6,9 +6,12 @@
 #![forbid(unsafe_code)]
 
 pub mod args;
+pub mod function;
 pub mod install;
+pub mod keyboard;
 pub mod keys;
 pub mod lag;
+pub mod language;
 pub mod mapping;
 pub mod opened;
 pub mod press;
@@ -16,3 +19,4 @@ pub mod recheck;
 pub mod secure;
 pub mod shortcut;
 pub mod stats;
+pub mod update;
