@@ -132,8 +132,17 @@ macOS 전용입니다. 로그인한 사용자 계정의 터미널에서 `sudo` �
 | macOS의 ABC와 두벌식을 오가며 키보드별 매핑 사용 | [한영 앱 설치](#소스에서-설치) → [접근성 허용](#접근성-권한) → [키보드 설정](#키보드-설정) |
 | 입력 소스를 유지하면서 한글과 영문 전환 | 위 단계를 마친 뒤 [Hanyeong Lab 등록 및 선택](#자체-입력기-설치와-사용) |
 
-> **버전 확인** · `v0.1.3` 배포본은 `~/Applications`에 설치되며 키보드 설정 창, 숫자열 Fn, 자체 입력기 연동이 없습니다.
-> 이 소스도 버전 번호는 `0.1.3`입니다. 새 기능을 사용하려면 아래에서 직접 빌드하고 메뉴바에 **키보드 설정…**이 있는지 확인하세요.
+> **v0.1.3에서 업데이트하는 경우** · v0.2.0부터 앱이 `/Applications`에 설치됩니다.
+> 기존 사용자 폴더의 앱은 새 로그인 항목 등록에 성공한 뒤 정리합니다. 설치 후 [접근성 권한](#접근성-권한)을 확인하세요.
+
+### Homebrew로 설치
+
+```sh
+brew install taeyun16/tap/hanyeong && hanyeong install
+```
+
+이미 Homebrew로 설치했다면 `brew update && brew upgrade taeyun16/tap/hanyeong`을 실행한 뒤
+[기존 옵션으로 다시 설치](#업데이트와-제거)하세요. `hanyeong version`으로 CLI 버전을 확인할 수 있습니다.
 
 ### 소스에서 설치
 
@@ -149,14 +158,6 @@ cargo build --release --locked -p hanyeong && ./target/release/hanyeong install
 
 저장소에서 직접 빌드했다면 이 문서의 `hanyeong` 명령 대신 `./target/release/hanyeong`을 사용하세요.
 설치한 앱의 상태는 `/Applications/hanyeong.app/Contents/MacOS/hanyeong status`로도 확인할 수 있습니다.
-
-### Homebrew로 설치
-
-Homebrew와 설치 스크립트는 배포된 버전을 사용합니다. 설치 위치와 기능은 해당 릴리스에 따라 달라집니다.
-
-```sh
-brew install taeyun16/tap/hanyeong && hanyeong install
-```
 
 <details>
 <summary>설치 스크립트 또는 Cargo로 설치하기</summary>
