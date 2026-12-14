@@ -2,21 +2,24 @@
 
 use core::fmt;
 
+use crate::keyboard::{MAX_PROFILES, Profile};
 use crate::keys::{SourceKey, TargetKey};
 
 /// `probe` 가 한 번에 보내는 누름 수의 상한.
 pub const MAX_PROBE_COUNT: u32 = 10_000;
 
 /// 어느 키를 어느 F-키로 바꿀지.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(PartialEq, Eq, Debug)]
 pub struct Keys {
     pub source: SourceKey,
+    pub profiles: Vec<Profile>,
     pub target: TargetKey,
 }
 
 impl Default for Keys {
     fn default() -> Self {
         Self {
+            profiles: Vec::new(),
             source: SourceKey::RightCommand,
             target: TargetKey::F19,
         }
@@ -57,9 +60,12 @@ pub struct Probe {
     pub gap_ms: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(PartialEq, Eq, Debug)]
 pub enum Command {
-    Run(Keys),
+    Run {
+        keys: Keys,
+        diagnostics: bool,
+    },
     Status(Keys),
     Restore(Keys),
     Probe(Probe),
@@ -106,6 +112,7 @@ fn number(flag: &'static str, word: &str, max: u32) -> Result<u32, ArgError> {
 pub fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Command, ArgError> {
     let command = words.next().ok_or(ArgError::MissingCommand)?;
     let mut keys = Keys::default();
+    let mut diagnostics = false;
     let mut probe = Probe {
         mode: ProbeMode::Switch,
         target: keys.target,
@@ -130,6 +137,10 @@ pub fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Command, Ar
         return Err(ArgError::UnknownCommand(command.into()));
     }
     while let Some(flag) = words.next() {
+        if command == "run" && flag == "--diagnostics" {
+            diagnostics = true;
+            continue;
+        }
         let (name, slot): (&'static str, u8) = match (command, flag) {
             ("run" | "status" | "restore" | "install", "--key") => ("--key", 0),
             ("run" | "status" | "restore" | "install" | "probe", "--target") => ("--target", 1),
@@ -137,6 +148,7 @@ pub fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Command, Ar
             ("probe", "--count") => ("--count", 3),
             ("probe", "--hold-ms") => ("--hold-ms", 4),
             ("probe", "--gap-ms") => ("--gap-ms", 5),
+            ("run" | "status" | "install", "--keyboard") => ("--keyboard", 6),
             _ => return Err(ArgError::UnknownFlag(flag.into())),
         };
         let word = words.next().ok_or(ArgError::MissingValue(name))?;
@@ -150,11 +162,26 @@ pub fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Result<Command, Ar
             2 => probe.mode = ProbeMode::parse(word).ok_or_else(bad)?,
             3 => probe.count = number(name, word, MAX_PROBE_COUNT)?,
             4 => probe.hold_ms = number(name, word, 10_000)?,
-            _ => probe.gap_ms = number(name, word, 10_000)?,
+            5 => probe.gap_ms = number(name, word, 10_000)?,
+            _ => {
+                let profile = Profile::parse(word).ok_or_else(bad)?;
+                if keys.profiles.len() >= MAX_PROFILES
+                    || keys.profiles.iter().any(|p| p.scope == profile.scope)
+                {
+                    return Err(bad());
+                }
+                keys.profiles.push(profile);
+            }
         }
     }
+    if let Some(profile) = keys.profiles.iter().find(|p| !p.valid_for(&keys)) {
+        return Err(ArgError::BadValue(
+            "--keyboard",
+            format!("{} (한영 키·예약 F 키 또는 규칙 수 확인)", profile.scope).into(),
+        ));
+    }
     Ok(match command {
-        "run" => Command::Run(keys),
+        "run" => Command::Run { keys, diagnostics },
         "status" => Command::Status(keys),
         "restore" => Command::Restore(keys),
         "probe" => Command::Probe(probe),
@@ -175,28 +202,58 @@ mod tests {
 
     #[test]
     fn run_defaults_to_right_command_and_f19() {
-        assert_eq!(read("run"), Ok(Command::Run(Keys::default())));
+        assert_eq!(
+            read("run"),
+            Ok(Command::Run {
+                keys: Keys::default(),
+                diagnostics: false
+            })
+        );
         assert_eq!(Keys::default().source, SourceKey::RightCommand);
         assert_eq!(Keys::default().target, TargetKey::F19);
     }
 
     #[test]
+    fn diagnostics_is_opt_in_for_run_only() -> Result<(), &'static str> {
+        let Ok(Command::Run { keys, diagnostics }) =
+            read("run --diagnostics --key caps-lock --keyboard internal,menu=fn")
+        else {
+            return Err("expected run");
+        };
+        assert!(diagnostics);
+        assert_eq!(keys.source, SourceKey::CapsLock);
+        assert_eq!(keys.profiles.len(), 1);
+        for invalid in [
+            "install --diagnostics",
+            "status --diagnostics",
+            "probe --diagnostics",
+        ] {
+            assert!(read(invalid).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn key_and_target_are_read_for_run_status_and_restore() {
-        let keys = Keys {
+        let keys = || Keys {
+            profiles: Vec::new(),
             source: SourceKey::CapsLock,
             target: TargetKey::F18,
         };
         assert_eq!(
             read("run --key caps-lock --target f18"),
-            Ok(Command::Run(keys))
+            Ok(Command::Run {
+                keys: keys(),
+                diagnostics: false
+            })
         );
         assert_eq!(
             read("status --target f18 --key caps-lock"),
-            Ok(Command::Status(keys))
+            Ok(Command::Status(keys()))
         );
         assert_eq!(
             read("restore --key caps-lock --target f18"),
-            Ok(Command::Restore(keys))
+            Ok(Command::Restore(keys()))
         );
     }
 
@@ -206,6 +263,7 @@ mod tests {
         assert_eq!(
             read("install --key right-option --target f17"),
             Ok(Command::Install(Keys {
+                profiles: Vec::new(),
                 source: SourceKey::RightOption,
                 target: TargetKey::F17,
             }))

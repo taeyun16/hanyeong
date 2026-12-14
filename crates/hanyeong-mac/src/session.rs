@@ -1,4 +1,4 @@
-//! 런 루프: 키 매핑을 다시 확인할 타이머, 키보드가 붙었다는 알림, 종료 신호.
+//! 런 루프: 키 매핑을 다시 확인할 타이머, 키보드 연결·해제 알림, 종료 신호.
 
 use core::ffi::c_void;
 use core::fmt;
@@ -12,7 +12,7 @@ use crate::tray::{self, Tray};
 pub trait Events {
     /// 정해 둔 시각이 됐다. 다음 확인까지의 시간(ms)을 돌려준다.
     fn recheck(&mut self) -> u32;
-    /// 키보드가 붙었다. 다음 확인까지의 시간(ms)을 돌려준다.
+    /// 기기가 연결되거나 분리됐다. 다음 확인까지의 시간(ms)을 돌려준다.
     fn device_changed(&mut self) -> u32;
 }
 
@@ -179,7 +179,23 @@ pub fn run(
             &raw mut iterator,
         )
     } == 0;
+    let mut removed = 0_u32;
     if registered {
+        // Fn을 누른 채 기기를 분리하면 뗌이 오지 않을 수 있다. 등록 실패 시 주기적인 재확인으로 복구한다.
+        // SAFETY: 위와 동일한 포트와 콜백을 쓰며 이 반복자도 포트를 없애기 전까지 유지한다.
+        let watching_removal = unsafe {
+            ffi::IOServiceAddMatchingNotification(
+                port,
+                c"IOServiceTerminate".as_ptr(),
+                ffi::IOServiceMatching(c"IOHIDEventService".as_ptr()),
+                device_matched,
+                info,
+                &raw mut removed,
+            )
+        } == 0;
+        if watching_removal {
+            drain(removed);
+        }
         // 이미 붙어 있는 것들이 먼저 나온다. 읽어야 알림이 켜진다.
         drain(iterator);
         stop_on_signals();
@@ -200,6 +216,9 @@ pub fn run(
         ffi::CFRunLoopTimerInvalidate(timer.get());
         if iterator != 0 {
             ffi::IOObjectRelease(iterator);
+        }
+        if removed != 0 {
+            ffi::IOObjectRelease(removed);
         }
         ffi::IONotificationPortDestroy(port);
     }

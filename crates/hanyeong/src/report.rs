@@ -1,7 +1,7 @@
 //! `status` 와 `probe`: 읽기만 하거나, 재서 보여 준다.
 
 use hanyeong_core::args::{Keys, Probe, ProbeMode};
-use hanyeong_core::mapping::Pair;
+use hanyeong_core::keyboard::{self, Location};
 use hanyeong_core::secure::Secure;
 use hanyeong_core::shortcut;
 use hanyeong_core::stats;
@@ -12,12 +12,21 @@ use crate::app::owner;
 
 use crate::rivals;
 
-pub fn status(keys: Keys) -> bool {
-    let want = Pair {
-        src: keys.source.usage(),
-        dst: keys.target.usage(),
-    };
-    out!("한영 키: {} → {}", keys.source.name(), keys.target.name());
+pub fn status(mut keys: Keys) -> bool {
+    if let Some(home) = crate::install::home()
+        && let Err(e) = crate::layouts::load(&home, &mut keys)
+    {
+        err!("hanyeong: 키보드 설정을 읽지 못했습니다: {e}");
+        return false;
+    }
+    out!(
+        "기본 한영 키: {} → {}",
+        keys.source.name(),
+        keys.target.name()
+    );
+    for profile in &keys.profiles {
+        out!("키보드 설정: {profile}");
+    }
     out!(
         "접근성 권한: {}",
         if trust::trusted() { "있음" } else { "없음" }
@@ -47,26 +56,69 @@ pub fn status(keys: Keys) -> bool {
         None => out!("입력 소스 단축키(60): 읽을 수 없거나 없음"),
     }
     let Some(keyboards) = Keyboards::open() else {
-        err!("hanyeong: 키보드 목록을 읽지 못했습니다");
+        err!("hanyeong: HID 서비스의 매핑을 읽지 못했습니다. 연결된 기기 정보만 표시합니다.");
+        let _ = std::process::Command::new("/usr/bin/hidutil")
+            .args(["list", "--matching", "keyboard"])
+            .status();
         return false;
     };
     let (mut total, mut mapped) = (0_usize, 0_usize);
     keyboards.each(|keyboard| {
         let mut name = String::new();
         keyboard.push_name(&mut name);
-        let state = match keyboard.mappings() {
-            Some(list) if list.contains(&want) => {
-                mapped = mapped.saturating_add(1);
-                "걸려 있음"
-            }
-            Some(_) => "없음",
-            None => "읽을 수 없음",
+        let device = keyboard.device();
+        let location = match device.location {
+            Location::Internal => "내장",
+            Location::External => "외장",
+            Location::Unknown => "유형 미확인",
         };
+        let model = device
+            .model
+            .map_or_else(|| String::from("ID 미확인"), |m| format!("{m}"));
+        let wanted = keys.mappings(device);
         total = total.saturating_add(1);
         out!(
-            "키보드 {:#x} {name}: 한영 키 매핑 {state}",
+            "키보드 {:#x} {name} ({location} {model})",
             keyboard.id().unwrap_or(0)
         );
+        let Some(list) = keyboard.mappings() else {
+            out!("  매핑을 읽을 수 없음");
+            return;
+        };
+        let source = wanted.first().filter(|pair| list.contains(pair));
+        if let Some(pair) = source {
+            mapped = mapped.saturating_add(1);
+            let key = if pair.src == keys.source.usage() {
+                keys.source.name()
+            } else {
+                keyboard::key_name(pair.src).unwrap_or("?")
+            };
+            out!("  한영 키 매핑: {key} → {}", keys.target.name());
+        } else {
+            out!("  한영 키 매핑 없음");
+        }
+        let trigger = device.scope().and_then(|scope| keys.fn_mapping(scope));
+        for pair in &list {
+            if source == Some(pair) {
+                continue;
+            }
+            if let (Some(src), Some(dst)) =
+                (keyboard::key_name(pair.src), keyboard::key_name(pair.dst))
+            {
+                if trigger == Some(*pair) {
+                    out!("  숫자열 Fn 매핑: {src} → {dst}");
+                } else {
+                    out!("  {src} → {dst}");
+                }
+            }
+        }
+        if !keys.profiles.is_empty() {
+            let applied = wanted.iter().all(|p| list.contains(p));
+            out!(
+                "  요청한 매핑과 {}",
+                if applied { "일치" } else { "불일치" }
+            );
+        }
     });
     out!("키보드 {total} 대 가운데 {mapped} 대에 걸려 있음");
     true

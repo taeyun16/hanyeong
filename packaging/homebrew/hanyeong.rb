@@ -19,11 +19,13 @@ class Hanyeong < Formula
     <<~EOS
       한영 키를 켜려면 한 번 실행하세요:
         hanyeong install
-      /Applications/hanyeong.app(쓸 수 없으면 ~/Applications)을 만들고
+      /Applications/hanyeong.app을 만들고
       로그인할 때 켜지도록 등록합니다.
-      처음에는 손쉬운 사용 목록에서 hanyeong 을 켜야 합니다.
+      /Applications에 쓸 권한이 필요합니다.
+      시스템 설정 → 개인정보 보호 및 보안 → 기기 제어 및 데이터 접근
+      (일부 버전은 손쉬운 사용)에서 hanyeong을 켜 주세요.
 
-      brew upgrade 뒤에는 hanyeong install 을 다시 실행하세요.
+      brew upgrade 뒤에는 기존 옵션과 함께 hanyeong install 을 다시 실행하세요.
       brew uninstall 전에는 hanyeong uninstall 을 먼저 실행하세요.
     EOS
   end

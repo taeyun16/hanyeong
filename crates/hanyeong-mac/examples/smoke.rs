@@ -53,12 +53,12 @@ fn mapping() -> bool {
         let Some(before) = keyboard.mappings() else {
             return;
         };
-        let Change::Write { list, displaced } = mapping::apply(&before, inert) else {
+        let Change::Write { list, edits } = mapping::apply(&before, 0, &[inert]) else {
             return;
         };
         let wrote = keyboard.set_mappings(&list);
         let during = keyboard.mappings();
-        let restored = match mapping::remove(during.as_deref().unwrap_or(&[]), inert, displaced) {
+        let restored = match mapping::remove(during.as_deref().unwrap_or(&[]), 0, &edits) {
             Change::Write { list, .. } => keyboard.set_mappings(&list),
             Change::Keep | Change::TooMany => false,
         };

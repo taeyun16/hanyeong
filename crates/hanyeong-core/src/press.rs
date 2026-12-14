@@ -43,6 +43,8 @@ pub enum Decision {
     Swallow,
     /// 없애고, 대상 F-키의 누름·뗌 한 쌍을 보낸다.
     Switch,
+    /// 현재 이벤트를 자체 입력기의 전환 키로 바꾼다. 별도의 시스템 단축키는 보내지 않는다.
+    InputMethod,
 }
 
 /// 받은 이벤트가 우리가 다시 보낸 것인가.
@@ -61,6 +63,7 @@ pub const fn is_ours(user_data: i64, marker: i64, source_pid: i64, own_pid: i64)
 pub struct PressGate {
     target: i64,
     held: bool,
+    ime_held: bool,
     /// 최근 전환의 (도착 시각, 만든 시각). 고리 모양으로 덮어쓴다.
     recent: [(u64, u64); STORM_LIMIT - 1],
     next: usize,
@@ -75,6 +78,7 @@ impl PressGate {
         Self {
             target,
             held: false,
+            ime_held: false,
             recent: [(0, 0); STORM_LIMIT - 1],
             next: 0,
             switches: 0,
@@ -103,14 +107,20 @@ impl PressGate {
     /// 이벤트 탭이 꺼졌다 켜졌을 때. 그 사이의 뗌을 놓쳤을 수 있다.
     pub const fn reset(&mut self) {
         self.held = false;
+        self.ime_held = false;
     }
 
     pub fn decide(&mut self, key: Key) -> Decision {
+        self.route(key, false)
+    }
+
+    /// 소스가 바뀌어도 이미 보낸 누름과 뗌은 같은 경로를 탄다.
+    pub fn route(&mut self, key: Key, ime: bool) -> Decision {
         if key.ours || key.code != self.target {
             return Decision::Pass;
         }
         if key.now_ns < self.muted_until {
-            self.held = false;
+            self.reset();
             return Decision::Pass;
         }
         match key.kind {
@@ -122,12 +132,22 @@ impl PressGate {
                     return Decision::Pass;
                 }
                 self.held = true;
+                self.ime_held = ime;
                 self.switches = self.switches.saturating_add(1);
-                Decision::Switch
+                if ime {
+                    Decision::InputMethod
+                } else {
+                    Decision::Switch
+                }
             }
             Kind::Up if self.held => {
-                self.held = false;
-                Decision::Swallow
+                let was_ime = self.ime_held;
+                self.reset();
+                if was_ime {
+                    Decision::InputMethod
+                } else {
+                    Decision::Swallow
+                }
             }
             Kind::Up => Decision::Pass,
         }
@@ -177,6 +197,52 @@ mod tests {
             now_ns: at_ms * MS,
             created_ns: at_ms * MS,
         }
+    }
+
+    #[test]
+    fn mapped_toggle_stays_with_the_source_at_key_down() {
+        let mut gate = PressGate::new(F19);
+        let down = key(Kind::Down, F19, 1000);
+        let up = key(Kind::Up, F19, 1200);
+        assert_eq!(gate.route(down, true), Decision::InputMethod);
+        assert_eq!(
+            gate.route(
+                Key {
+                    repeat: true,
+                    ..down
+                },
+                true
+            ),
+            Decision::Swallow
+        );
+        assert_eq!(gate.route(down, false), Decision::Swallow);
+        assert_eq!(gate.route(Key { ours: true, ..up }, false), Decision::Pass);
+        assert_eq!(gate.route(up, false), Decision::InputMethod);
+        assert_eq!(
+            gate.route(key(Kind::Down, F19, 2000), false),
+            Decision::Switch
+        );
+        assert_eq!(
+            gate.route(key(Kind::Up, F19, 2100), true),
+            Decision::Swallow
+        );
+        assert_eq!(gate.switches(), 2);
+    }
+
+    #[test]
+    fn ime_ignores_fn_and_forgets_a_lost_release_on_reset() {
+        let mut gate = PressGate::new(F19);
+        assert_eq!(gate.route(key(Kind::Down, 90, 1000), true), Decision::Pass);
+        assert_eq!(
+            gate.route(key(Kind::Down, F19, 1200), true),
+            Decision::InputMethod
+        );
+        gate.reset();
+        assert_eq!(gate.route(key(Kind::Up, F19, 1400), true), Decision::Pass);
+        assert_eq!(
+            gate.route(key(Kind::Down, F19, 1500), false),
+            Decision::Switch
+        );
     }
 
     #[test]

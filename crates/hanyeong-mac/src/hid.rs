@@ -1,8 +1,9 @@
 //! 키보드마다의 `UserKeyMapping` 을 읽고 쓴다. `hidutil property --set` 이 하는 일과 같다.
 
-use core::marker::PhantomData;
+use core::cell::OnceCell;
 use core::ptr;
 
+use hanyeong_core::keyboard::{Device, Location, Model};
 use hanyeong_core::mapping::{MAX_MAPPINGS, Pair};
 
 use crate::cf::{self, Owned};
@@ -22,13 +23,21 @@ const MAPPING_DST: &str = "HIDKeyboardModifierMappingDst";
 /// 지금 붙어 있는 HID 서비스의 목록. 서비스는 그것을 만든 클라이언트보다 오래 살 수 없다.
 pub struct Keyboards {
     _client: Owned,
-    services: Owned,
+    _services: Owned,
+    keyboards: Vec<Service>,
+}
+
+/// 이 목록을 쓰는 한 번의 확인 동안만 유지한다. 매핑은 쓰기 전후로 달라지므로 매번 다시 읽는다.
+struct Service {
+    raw: Ref,
+    id: OnceCell<Option<u64>>,
+    device: OnceCell<Device>,
+    transport: OnceCell<Option<String>>,
 }
 
 /// 목록 안의 키보드 하나.
 pub struct Keyboard<'a> {
-    service: Ref,
-    _owner: PhantomData<&'a Keyboards>,
+    service: &'a Service,
 }
 
 impl Keyboards {
@@ -41,28 +50,42 @@ impl Keyboards {
         // SAFETY: `client` 는 살아 있는 클라이언트이고, 반환값은 Copy 규칙으로 우리가 소유한다.
         let services =
             unsafe { Owned::adopt(ffi::IOHIDEventSystemClientCopyServices(client.get())) }?;
+        let mut keyboards = Vec::new();
+        cf::each(services.get(), MAX_SERVICES, |service| {
+            if keyboards.len() >= MAX_KEYBOARDS {
+                return;
+            }
+            // SAFETY: `service` 는 살아 있는 목록의 서비스다. 목록이 키보드들과 함께 보관된다.
+            let keyboard = unsafe {
+                ffi::IOHIDServiceClientConformsTo(service, PAGE_GENERIC_DESKTOP, USAGE_KEYBOARD)
+            } != 0;
+            if keyboard {
+                keyboards.push(Service {
+                    raw: service,
+                    id: OnceCell::new(),
+                    device: OnceCell::new(),
+                    transport: OnceCell::new(),
+                });
+            }
+        });
         Some(Self {
             _client: client,
-            services,
+            _services: services,
+            keyboards,
         })
     }
 
     /// 키보드로 등록된 서비스를 차례로 넘긴다.
     pub fn each(&self, mut visit: impl FnMut(&Keyboard<'_>)) {
-        let mut seen = 0_usize;
-        cf::each(self.services.get(), MAX_SERVICES, |service| {
-            // SAFETY: `service` 는 살아 있는 목록의 서비스다.
-            let keyboard = unsafe {
-                ffi::IOHIDServiceClientConformsTo(service, PAGE_GENERIC_DESKTOP, USAGE_KEYBOARD)
-            } != 0;
-            if keyboard && seen < MAX_KEYBOARDS {
-                seen = seen.saturating_add(1);
-                visit(&Keyboard {
-                    service,
-                    _owner: PhantomData,
-                });
-            }
-        });
+        for service in &self.keyboards {
+            visit(&Keyboard { service });
+        }
+    }
+
+    pub fn any(&self, mut matches: impl FnMut(&Keyboard<'_>) -> bool) -> bool {
+        self.keyboards
+            .iter()
+            .any(|service| matches(&Keyboard { service }))
     }
 }
 
@@ -70,15 +93,49 @@ impl Keyboard<'_> {
     fn property(&self, key: &str) -> Option<Owned> {
         let key = cf::string(key)?;
         // SAFETY: 서비스와 키는 살아 있고, 반환값은 Copy 규칙으로 우리가 소유한다.
-        unsafe { Owned::adopt(ffi::IOHIDServiceClientCopyProperty(self.service, key.get())) }
+        unsafe {
+            Owned::adopt(ffi::IOHIDServiceClientCopyProperty(
+                self.service.raw,
+                key.get(),
+            ))
+        }
     }
 
     /// 레지스트리 ID. 다시 붙으면 바뀐다.
     #[must_use]
     pub fn id(&self) -> Option<u64> {
-        // SAFETY: 서비스는 살아 있고, Get 규칙이라 반환값을 소유하지 않는다.
-        let id = unsafe { ffi::IOHIDServiceClientGetRegistryID(self.service) };
-        cf::int(id).map(i64::cast_unsigned)
+        *self.service.id.get_or_init(|| {
+            // SAFETY: 서비스는 살아 있고, Get 규칙이라 반환값을 소유하지 않는다.
+            let id = unsafe { ffi::IOHIDServiceClientGetRegistryID(self.service.raw) };
+            cf::int(id).map(i64::cast_unsigned)
+        })
+    }
+
+    /// 재연결해도 유지되는 모델 번호와 내장 여부.
+    #[must_use]
+    pub fn device(&self) -> Device {
+        *self.service.device.get_or_init(|| {
+            let number = |key| u16::try_from(cf::int(self.property(key)?.get())?).ok();
+            let model = number("VendorID")
+                .zip(number("ProductID"))
+                .map(|(vendor, product)| Model { vendor, product });
+            let built_in = self.property("Built-In").and_then(|v| cf::boolean(v.get()));
+            Device {
+                model,
+                location: Location::detect(built_in, self.transport().unwrap_or_default()),
+            }
+        })
+    }
+
+    #[must_use]
+    pub fn transport(&self) -> Option<&str> {
+        self.service
+            .transport
+            .get_or_init(|| {
+                let mut value = String::new();
+                cf::push_string(self.property("Transport")?.get(), &mut value).then_some(value)
+            })
+            .as_deref()
     }
 
     /// 제품 이름을 `out` 뒤에 붙인다.
@@ -129,7 +186,7 @@ impl Keyboard<'_> {
             return false;
         };
         // SAFETY: 서비스·키·배열 모두 살아 있는 객체다.
-        unsafe { ffi::IOHIDServiceClientSetProperty(self.service, key.get(), array.get()) != 0 }
+        unsafe { ffi::IOHIDServiceClientSetProperty(self.service.raw, key.get(), array.get()) != 0 }
     }
 }
 

@@ -65,6 +65,7 @@ pub const FIELD_USER_DATA: u32 = 42;
 pub const SOURCE_STATE_HID: i32 = 1;
 
 pub const FLAG_ALPHA_SHIFT: u64 = 0x1_0000;
+pub const FLAG_SHIFT: u64 = 0x2_0000;
 pub const FLAG_NUMERIC_PAD: u64 = 0x20_0000;
 pub const FLAG_SECONDARY_FN: u64 = 0x80_0000;
 
@@ -201,6 +202,13 @@ unsafe extern "C" {
         suspension: Index,
     );
     pub fn CFNotificationCenterRemoveEveryObserver(center: Ref, observer: *const c_void);
+    pub fn CFNotificationCenterPostNotification(
+        center: Ref,
+        name: Ref,
+        object: Ref,
+        user_info: Ref,
+        deliver_immediately: Boolean,
+    );
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -216,6 +224,15 @@ unsafe extern "C" {
     pub fn CGEventTapEnable(tap: Ref, enable: bool);
     pub fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
     pub fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+    #[cfg(test)]
+    pub fn CGEventKeyboardGetUnicodeString(
+        event: *mut c_void,
+        max: usize,
+        count: *mut usize,
+        text: *mut u16,
+    );
+    pub fn CGEventKeyboardSetUnicodeString(event: *mut c_void, count: usize, text: *const u16);
+    pub fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
     pub fn CGEventGetFlags(event: *mut c_void) -> u64;
     /// 이벤트가 만들어진 시각. 합성 이벤트에서는 단위를 믿을 수 없다.
     pub fn CGEventGetTimestamp(event: *mut c_void) -> u64;
@@ -232,6 +249,11 @@ unsafe extern "C" {
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
+    pub static kTISNotifySelectedKeyboardInputSourceChanged: Ref;
+    pub static kTISPropertyInputSourceID: Ref;
+    pub static kTISPropertyBundleID: Ref;
+    pub fn TISCopyCurrentKeyboardInputSource() -> Ref;
+    pub fn TISGetInputSourceProperty(source: Ref, property: Ref) -> Ref;
     /// 어느 프로세스든 보안 입력을 켜 두었으면 참.
     pub fn IsSecureEventInputEnabled() -> Boolean;
 }
@@ -278,6 +300,11 @@ unsafe extern "C" {
     #[link_name = "_dispatch_main_q"]
     pub static DISPATCH_MAIN_QUEUE: Opaque;
 
+    pub fn dispatch_async_f(
+        queue: *const Opaque,
+        context: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
     pub fn dispatch_source_create(
         kind: *const Opaque,
         handle: usize,
